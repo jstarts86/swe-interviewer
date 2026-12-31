@@ -210,6 +210,62 @@ function openCodeGoBox() {
   d.showModal();
 }
 
+function localEndpointBox() {
+  const d = document.getElementById("ask");
+  const loc = home.local || {};
+  const srcLabel = {env: "SWEI_LOCAL_URL environment variable", saved: "saved endpoint"}[loc.source] || "";
+  const urlIn = h("input", {value: loc.base_url || "", placeholder: "http://127.0.0.1:11434/v1 or http://box.ts.net:8000/v1", maxLength: 300});
+  const modelIn = h("input", {value: loc.model || "", placeholder: "Auto (first model from server)", maxLength: 160});
+  const keyIn = h("input", {type: "password", autocomplete: "off", placeholder: loc.has_api_key ? "Leave blank to keep current key" : "Optional Bearer token"});
+  const picker = h("div", {style: "margin-top:8px"});
+  const status = h("p", {class: "mut", style: "margin-top:8px"});
+  const presets = h("div", {class: "chips"}, [
+    ["Ollama", "http://127.0.0.1:11434/v1"],
+    ["LM Studio", "http://127.0.0.1:1234/v1"],
+    ["llama.cpp", "http://127.0.0.1:8080/v1"],
+  ].map(([name, url]) => btn(name, () => { urlIn.value = url; urlIn.focus(); }, "chip")));
+  const fetchBtn = btn("Fetch models", tryTo(async () => {
+    fetchBtn.disabled = true; status.textContent = "Loading models…";
+    try {
+      const {models} = await call("/api/local/models", {base_url: urlIn.value.trim(), api_key: keyIn.value.trim()});
+      if (!models.length) { status.textContent = "No models returned by this endpoint."; return; }
+      status.textContent = `${models.length} model${models.length === 1 ? "" : "s"} available.`;
+      const sel = h("select", {style: "width:100%", onchange: e => { if (e.target.value) modelIn.value = e.target.value; }},
+        h("option", {value: ""}, "Choose a fetched model…"),
+        models.map(m => h("option", {value: m, selected: m === modelIn.value.trim()}, m)));
+      picker.replaceChildren(sel);
+    } finally { fetchBtn.disabled = false; }
+  }));
+  const saveBtn = btn("Save & use", tryTo(async () => {
+    saveBtn.disabled = true;
+    try {
+      home = await call("/api/local", {base_url: urlIn.value.trim(), model: modelIn.value.trim(), api_key: keyIn.value.trim(), use: true});
+      d.close("saved");
+      drawHome();
+    } finally { saveBtn.disabled = false; }
+  }), "go");
+  const clearBtn = loc.has_saved && btn("Clear", tryTo(async () => {
+    home = await call("/api/local", {clear: true});
+    d.close("cleared");
+    drawHome();
+  }));
+  d.replaceChildren(
+    h("h2", {}, "Local / Tailscale model"),
+    h("p", {class: "mut"}, loc.configured ? `Connected via ${srcLabel}. Direct connections bypass system proxies for localhost, LAN and Tailscale (.ts.net / 100.64.0.0/10).` : "Connect any OpenAI-compatible server on this computer, your LAN, or Tailscale (Ollama, LM Studio, llama.cpp, vLLM)."),
+    h("label", {class: "fname"}, "Base URL", urlIn),
+    presets,
+    h("label", {class: "fname"}, "Model (optional)", modelIn),
+    h("label", {class: "fname"}, "API key (optional)", keyIn),
+    h("div", {style: "margin-top:8px"}, fetchBtn),
+    picker,
+    status,
+    h("div", {class: "below", style: "margin-top:16px"}, clearBtn, btn("Cancel", () => d.close("")), saveBtn),
+  );
+  d.onclose = null;
+  d.returnValue = "";
+  d.showModal();
+}
+
 function drawHome() {
   const r = home.rounds.find(x => x.key === set.round), minutes = set.minutes || r.minutes;
   const change = o => { Object.assign(set, o); if (o.language) localStorage.setItem("swei-lang", o.language); if (o.round) { set.problems = []; set.minutes = null; } drawHome(); };
@@ -224,9 +280,10 @@ function drawHome() {
   show(
     h("header", {}, h("b", {}, "Mock interview"), h("span", {class: "mut"}, "Running on this computer only"),
       h("div", {class: "r"}, h("label", {class: "mut", for: "agent"}, "Agent"),
-        home.agents.length && home.agent?.key !== "custom" ? h("select", {id: "agent", onchange: tryTo(async e => { home = await call("/api/agent", {key: e.target.value}); drawHome(); })}, home.agents.map(a => h("option", {value: a.key, selected: a.key === home.agent?.key}, a.key === "opencode-go" && home.opencode_go?.model ? `${a.label} (${home.opencode_go.model})` : a.label)))
+        home.agents.length && home.agent?.key !== "custom" ? h("select", {id: "agent", onchange: tryTo(async e => { home = await call("/api/agent", {key: e.target.value}); drawHome(); })}, home.agents.map(a => h("option", {value: a.key, selected: a.key === home.agent?.key}, a.key === "opencode-go" && home.opencode_go?.model ? `${a.label} (${home.opencode_go.model})` : a.key === "local" && home.local?.model ? `${a.label} (${home.local.model})` : a.label)))
           : h("span", {}, home.agent ? `${home.agent.label} (unverified)` : "None found"),
-        btn("OpenCode Go", openCodeGoBox))),
+        btn("OpenCode Go", openCodeGoBox),
+        btn("Local / Tailscale", localEndpointBox))),
     h("main", {class: "start"},
       h("div", {class: "pad"},
         h("h1", {}, "What are you practising today?"),
