@@ -62,8 +62,12 @@ def test_an_agent_that_is_not_there_is_named(stopped):
 def test_a_missing_command_is_an_agent_error(monkeypatch):
     monkeypatch.setattr(agents.shutil, "which", lambda *a, **k: None)
     for a in agents.KNOWN.values():
-        with pytest.raises(agents.AgentError, match="not installed"):
-            a().ask("x", "y")
+        if a.binary:
+            with pytest.raises(agents.AgentError, match="not installed"):
+                a().ask("x", "y")
+        else:
+            with pytest.raises(agents.AgentError, match="not configured"):
+                a().ask("x", "y")
 
 
 def test_the_same_program_opened_through_a_link_is_the_same(tmp_path):

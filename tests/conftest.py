@@ -10,7 +10,17 @@ HERE = Path(__file__).parent
 @pytest.fixture(autouse=True)
 def private_home(tmp_path, monkeypatch):
     monkeypatch.setenv("SWEI_HOME", str(tmp_path / "home"))
-    for k in ("FAKE_LOG", "FAKE_DELAY", "FAKE_SAYS"):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    for k in (
+        "FAKE_LOG",
+        "FAKE_DELAY",
+        "FAKE_SAYS",
+        "OPENCODE_API_KEY",
+        "OPENCODE_GO_API_KEY",
+        "OPENCODE_GO_MODEL",
+        "OPENCODE_GO_BASE_URL",
+        "OPENCODE_GO_MODELS_URL",
+    ):
         monkeypatch.delenv(k, raising=False)
 
 

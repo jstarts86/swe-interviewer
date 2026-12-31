@@ -47,6 +47,8 @@ def _mark(code: str | dict[str, str]) -> str:
 class Session:
     def __init__(self, d: dict[str, Any], problems: list[Problem], agent: Agent | None, *, now: Callable[[], float] = time.time) -> None:
         self.d, self.problems, self.agent, self.now = d, problems, agent, now
+        if agent is not None:
+            agent.set_session(d["id"])
         self.lock = threading.RLock()
         self.tab: str | None = None
         self.changed = threading.Condition(self.lock)

@@ -97,3 +97,25 @@ def seen() -> dict[str, float]:
     for s in reversed(sessions()):
         out.update({p: s["started"] for p in s["problems"]})
     return out
+
+
+def opencode_go_path() -> Path:
+    return home() / "opencode_go.json"
+
+
+def opencode_go_config() -> dict[str, str]:
+    raw = read(opencode_go_path(), {})
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v.strip() for k, v in raw.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
+
+
+def save_opencode_go_config(data: dict[str, str]) -> None:
+    path = opencode_go_path()
+    clean = {k: v.strip() for k, v in data.items() if k in ("api_key", "model", "base_url") and isinstance(v, str) and v.strip()}
+    if not clean:
+        path.unlink(missing_ok=True)
+        return
+    write(path, clean)
+    if os.name != "nt":
+        os.chmod(path, 0o600)

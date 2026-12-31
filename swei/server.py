@@ -156,6 +156,8 @@ class App:
         self.agent = agent
         if self.session:  # a finished session can still get its review
             self.session.agent = agent
+            if agent is not None:
+                agent.set_session(self.session.d["id"])
 
     def home(self) -> dict[str, Any]:
         if self.agent is None:  # one may have been installed since
@@ -188,6 +190,7 @@ class App:
             "agent": self.agent
             and {"key": self.agent.key, "label": self.agent.label, "checked": self.agent.checked, "search": self.agent.can_search},
             "agents": [{"key": a.key, "label": a.label} for a in agents.installed()],
+            "opencode_go": agents.OpenCodeGo.status(self.agent.model if isinstance(self.agent, agents.OpenCodeGo) else None),
             "java": bool(self.java),
             "cpp": bool(self.cpp),
             "rounds": [{"key": k, "name": v, "minutes": MINUTES[k]} for k, v in ROUNDS.items()],
@@ -294,6 +297,11 @@ class App:
                 if q.get("since") and j.version == int(q["since"]):
                     j.changed.wait(POLL)
             return j.view()
+        if path == "/api/opencode-go/models":
+            try:
+                return {"models": agents.OpenCodeGo.list_models()}
+            except agents.AgentError as e:
+                raise Refused(str(e)) from None
         if path == "/api/ping":
             return {"ok": True}
         raise KeyError(path)
@@ -331,6 +339,32 @@ class App:
             if b.get("key") in agents.KNOWN:
                 self.use(agents.pick(b["key"]))
             return self.home()
+        if path == "/api/opencode-go":
+            if self.session and self.session.d["state"] == "live":
+                raise Refused("Finish the interview first.")
+            cfg = store.opencode_go_config()
+            if b.get("clear_key"):
+                cfg.pop("api_key", None)
+            elif isinstance(b.get("api_key"), str) and b["api_key"].strip():
+                cfg["api_key"] = b["api_key"].strip()
+            if "model" in b and isinstance(b["model"], str):
+                m = b["model"].strip()
+                if m:
+                    cfg["model"] = m
+                else:
+                    cfg.pop("model", None)
+            store.save_opencode_go_config(cfg)
+            if b.get("use", True) and agents.OpenCodeGo().available():
+                self.use(agents.OpenCodeGo())
+            elif isinstance(self.agent, agents.OpenCodeGo):
+                self.use(agents.OpenCodeGo() if agents.OpenCodeGo().available() else agents.pick(None))
+            return self.home()
+        if path == "/api/opencode-go/models":
+            key = b.get("api_key").strip() if isinstance(b.get("api_key"), str) and b["api_key"].strip() else None
+            try:
+                return {"models": agents.OpenCodeGo.list_models(api_key=key)}
+            except agents.AgentError as e:
+                raise Refused(str(e)) from None
         if path == "/api/question":  # from the chat with the agent that opened the page
             self.question = str(b.get("text") or "").strip()[: prepare.LONGEST]
             return {"live": bool(self.session and self.session.d["state"] == "live")}

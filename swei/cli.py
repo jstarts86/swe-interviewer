@@ -163,8 +163,8 @@ def _up(a: argparse.Namespace) -> dict[str, Any] | None:
         _quit(info)
         info = None
     if a.agent and not agents.KNOWN[a.agent]().available():
-        x = agents.KNOWN[a.agent]
-        print(f"The command `{x.binary}` was not found, so {x.label} cannot interview you.")
+        x = agents.KNOWN[a.agent]()
+        print(x.unavailable_reason())
         other = agents.pick(None)
         a.agent, missing = other.key if other else None, True
     if info and (a.agent_command or a.model or a.port):
@@ -259,16 +259,18 @@ def cmd_doctor(quick: bool) -> int:
     if not found:
         line(
             None,
-            "No agent was found: install and sign in to Claude Code, Codex or Antigravity. Without one you can practise, but you review yourself",
+            "No agent was found: install and sign in to Claude Code, Codex or Antigravity, or set OPENCODE_API_KEY for OpenCode Go. Without one you can practise, but you review yourself",
         )
     for x in found:
         if quick:
-            line(True, f"{x.label} is installed. Whether it is signed in was not checked")
+            how = "installed. Whether it is signed in" if x.binary else "configured. Whether the key works"
+            line(True, f"{x.label} is {how} was not checked")
             continue
         try:
             line(True, f"{x.label} replied in {agents.timed(x):.0f} seconds")
         except agents.AgentError as e:
-            line(None, f"{x.label} is installed but did not reply: {e}")
+            how = "installed" if x.binary else "configured"
+            line(None, f"{x.label} is {how} but did not reply: {e}")
     if os.environ.get("ANTHROPIC_API_KEY") and any(x.key == "claude" for x in found):
         line(None, "ANTHROPIC_API_KEY is set, so Claude Code may bill that key instead of your subscription")
     print(f"\nSaved sessions and questions: {store.home()}")

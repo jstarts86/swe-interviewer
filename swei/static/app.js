@@ -162,6 +162,54 @@ async function begin(more = {}) {
 async function openSession(id) { leave(); enter(await call("/api/open", {id, tab: TAB})); }
 
 const languages = busy => Object.entries(NAMES).map(([k, name]) => [k, name, busy || k !== "python" && !home[k]]);
+function openCodeGoBox() {
+  const d = document.getElementById("ask");
+  const og = home.opencode_go || {};
+  const srcLabel = {env: "environment variable", saved: "saved key", opencode: "OpenCode local auth"}[og.source] || "";
+  const keyIn = h("input", {type: "password", autocomplete: "off", placeholder: og.configured ? "Leave blank to keep current key" : "Paste your OpenCode Go API key"});
+  const modelIn = h("input", {value: og.model || "", placeholder: "Auto (first Go model)", maxLength: 160});
+  const picker = h("div", {style: "margin-top:8px"});
+  const status = h("p", {class: "mut", style: "margin-top:8px"});
+  const fetchBtn = btn("Fetch models", tryTo(async () => {
+    fetchBtn.disabled = true; status.textContent = "Loading models…";
+    try {
+      const {models} = await call("/api/opencode-go/models", {api_key: keyIn.value.trim()});
+      if (!models.length) { status.textContent = "No models returned for this key."; return; }
+      status.textContent = `${models.length} Go models available.`;
+      const sel = h("select", {style: "width:100%", onchange: e => { if (e.target.value) modelIn.value = e.target.value; }},
+        h("option", {value: ""}, "Choose a fetched model…"),
+        models.map(m => h("option", {value: m, selected: m === modelIn.value.trim()}, m)));
+      picker.replaceChildren(sel);
+    } finally { fetchBtn.disabled = false; }
+  }));
+  const saveBtn = btn("Save & use", tryTo(async () => {
+    saveBtn.disabled = true;
+    try {
+      home = await call("/api/opencode-go", {api_key: keyIn.value.trim(), model: modelIn.value.trim(), use: true});
+      d.close("saved");
+      drawHome();
+    } finally { saveBtn.disabled = false; }
+  }), "go");
+  const clearBtn = og.has_saved_key && btn("Clear key", tryTo(async () => {
+    home = await call("/api/opencode-go", {clear_key: true, model: modelIn.value.trim(), use: false});
+    d.close("cleared");
+    drawHome();
+  }));
+  d.replaceChildren(
+    h("h2", {}, "OpenCode Go"),
+    h("p", {class: "mut"}, og.configured ? `Connected via ${srcLabel}. Your saved key stays on this computer.` : "Paste your OpenCode Go key from opencode.ai/auth, or set OPENCODE_API_KEY before starting."),
+    h("label", {class: "fname"}, "API key", keyIn),
+    h("label", {class: "fname"}, "Model (optional)", modelIn),
+    h("div", {style: "margin-top:8px"}, fetchBtn),
+    picker,
+    status,
+    h("div", {class: "below", style: "margin-top:16px"}, clearBtn, btn("Cancel", () => d.close("")), saveBtn),
+  );
+  d.onclose = null;
+  d.returnValue = "";
+  d.showModal();
+}
+
 function drawHome() {
   const r = home.rounds.find(x => x.key === set.round), minutes = set.minutes || r.minutes;
   const change = o => { Object.assign(set, o); if (o.language) localStorage.setItem("swei-lang", o.language); if (o.round) { set.problems = []; set.minutes = null; } drawHome(); };
@@ -176,8 +224,9 @@ function drawHome() {
   show(
     h("header", {}, h("b", {}, "Mock interview"), h("span", {class: "mut"}, "Running on this computer only"),
       h("div", {class: "r"}, h("label", {class: "mut", for: "agent"}, "Agent"),
-        home.agents.length && home.agent?.key !== "custom" ? h("select", {id: "agent", onchange: tryTo(async e => { home = await call("/api/agent", {key: e.target.value}); drawHome(); })}, home.agents.map(a => h("option", {value: a.key, selected: a.key === home.agent?.key}, a.label)))
-          : h("span", {}, home.agent ? `${home.agent.label} (unverified)` : "None found"))),
+        home.agents.length && home.agent?.key !== "custom" ? h("select", {id: "agent", onchange: tryTo(async e => { home = await call("/api/agent", {key: e.target.value}); drawHome(); })}, home.agents.map(a => h("option", {value: a.key, selected: a.key === home.agent?.key}, a.key === "opencode-go" && home.opencode_go?.model ? `${a.label} (${home.opencode_go.model})` : a.label)))
+          : h("span", {}, home.agent ? `${home.agent.label} (unverified)` : "None found"),
+        btn("OpenCode Go", openCodeGoBox))),
     h("main", {class: "start"},
       h("div", {class: "pad"},
         h("h1", {}, "What are you practising today?"),

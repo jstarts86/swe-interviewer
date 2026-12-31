@@ -8,12 +8,20 @@ answer. The built-in problems are set in trading systems and aimed at senior eng
 
 ## Install
 
-You need Python 3.11 or newer, and Claude Code, Codex or Antigravity, signed in. No API key.
+You need Python 3.11 or newer, and either Claude Code, Codex or Antigravity (signed in, no API key), or an **OpenCode Go** subscription key.
 
 ```
 git clone https://github.com/jsong302/swe-interviewer
 cd swe-interviewer
 python3 install.py
+```
+
+### Using OpenCode Go
+
+Set `OPENCODE_API_KEY` (from `opencode.ai/auth`) and start with `--agent opencode-go` (optionally `--model <model-id>`), or click **OpenCode Go** in the top bar of the page to paste your key and choose a Go model. Saved settings are kept locally in `~/.swe-interviewer/opencode_go.json`.
+
+```
+OPENCODE_API_KEY=your-key python3 run.py start --agent opencode-go
 ```
 
 On Windows, type `py` wherever this page says `python3`.
