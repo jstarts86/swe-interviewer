@@ -119,3 +119,25 @@ def save_opencode_go_config(data: dict[str, str]) -> None:
     write(path, clean)
     if os.name != "nt":
         os.chmod(path, 0o600)
+
+
+def local_endpoint_path() -> Path:
+    return home() / "local_endpoint.json"
+
+
+def local_endpoint_config() -> dict[str, str]:
+    raw = read(local_endpoint_path(), {})
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v.strip() for k, v in raw.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
+
+
+def save_local_endpoint_config(data: dict[str, str]) -> None:
+    path = local_endpoint_path()
+    clean = {k: v.strip() for k, v in data.items() if k in ("base_url", "model", "api_key") and isinstance(v, str) and v.strip()}
+    if not clean:
+        path.unlink(missing_ok=True)
+        return
+    write(path, clean)
+    if os.name != "nt":
+        os.chmod(path, 0o600)

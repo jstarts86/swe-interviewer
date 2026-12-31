@@ -191,6 +191,7 @@ class App:
             and {"key": self.agent.key, "label": self.agent.label, "checked": self.agent.checked, "search": self.agent.can_search},
             "agents": [{"key": a.key, "label": a.label} for a in agents.installed()],
             "opencode_go": agents.OpenCodeGo.status(self.agent.model if isinstance(self.agent, agents.OpenCodeGo) else None),
+            "local": agents.LocalEndpoint.status(self.agent.model if isinstance(self.agent, agents.LocalEndpoint) else None),
             "java": bool(self.java),
             "cpp": bool(self.cpp),
             "rounds": [{"key": k, "name": v, "minutes": MINUTES[k]} for k, v in ROUNDS.items()],
@@ -302,6 +303,11 @@ class App:
                 return {"models": agents.OpenCodeGo.list_models()}
             except agents.AgentError as e:
                 raise Refused(str(e)) from None
+        if path == "/api/local/models":
+            try:
+                return {"models": agents.LocalEndpoint.list_models()}
+            except agents.AgentError as e:
+                raise Refused(str(e)) from None
         if path == "/api/ping":
             return {"ok": True}
         raise KeyError(path)
@@ -363,6 +369,47 @@ class App:
             key = b.get("api_key").strip() if isinstance(b.get("api_key"), str) and b["api_key"].strip() else None
             try:
                 return {"models": agents.OpenCodeGo.list_models(api_key=key)}
+            except agents.AgentError as e:
+                raise Refused(str(e)) from None
+        if path == "/api/local":
+            if self.session and self.session.d["state"] == "live":
+                raise Refused("Finish the interview first.")
+            if b.get("clear"):
+                store.save_local_endpoint_config({})
+                if isinstance(self.agent, agents.LocalEndpoint):
+                    self.use(agents.LocalEndpoint() if agents.LocalEndpoint().available() else agents.pick(None))
+                return self.home()
+            cfg = store.local_endpoint_config()
+            if "base_url" in b and isinstance(b["base_url"], str):
+                raw_url = b["base_url"].strip()
+                if raw_url:
+                    try:
+                        cfg["base_url"] = agents._normalize_base_url(raw_url)
+                    except agents.AgentError as e:
+                        raise Refused(str(e)) from None
+                else:
+                    cfg.pop("base_url", None)
+            if b.get("clear_key"):
+                cfg.pop("api_key", None)
+            elif isinstance(b.get("api_key"), str) and b["api_key"].strip():
+                cfg["api_key"] = b["api_key"].strip()
+            if "model" in b and isinstance(b["model"], str):
+                m = b["model"].strip()
+                if m:
+                    cfg["model"] = m
+                else:
+                    cfg.pop("model", None)
+            store.save_local_endpoint_config(cfg)
+            if b.get("use", True) and agents.LocalEndpoint().available():
+                self.use(agents.LocalEndpoint())
+            elif isinstance(self.agent, agents.LocalEndpoint):
+                self.use(agents.LocalEndpoint() if agents.LocalEndpoint().available() else agents.pick(None))
+            return self.home()
+        if path == "/api/local/models":
+            url = b.get("base_url").strip() if isinstance(b.get("base_url"), str) and b["base_url"].strip() else None
+            key = b.get("api_key").strip() if isinstance(b.get("api_key"), str) and b["api_key"].strip() else None
+            try:
+                return {"models": agents.LocalEndpoint.list_models(base_url=url, api_key=key)}
             except agents.AgentError as e:
                 raise Refused(str(e)) from None
         if path == "/api/question":  # from the chat with the agent that opened the page

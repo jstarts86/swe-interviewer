@@ -259,7 +259,7 @@ def cmd_doctor(quick: bool) -> int:
     if not found:
         line(
             None,
-            "No agent was found: install and sign in to Claude Code, Codex or Antigravity, or set OPENCODE_API_KEY for OpenCode Go. Without one you can practise, but you review yourself",
+            "No agent was found: install and sign in to Claude Code, Codex or Antigravity, set OPENCODE_API_KEY for OpenCode Go, or set SWEI_LOCAL_URL for a local/Tailscale model. Without one you can practise, but you review yourself",
         )
     for x in found:
         if quick:

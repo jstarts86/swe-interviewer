@@ -236,6 +236,8 @@ def make(
     source: dict[str, str] | None = None,
 ) -> None:
     """Runs a whole preparation. Ends with job.state ready, failed or stopped."""
+    if hasattr(agent, "set_session"):
+        agent.set_session(f"job_{job.id}")
     langs = ["python", partner]  # Python supplies the expected answers
     work = store.folder("work") / job.id
     work.mkdir()
@@ -393,6 +395,8 @@ def search(job: Job, agent: Agent, *, company: str, topic: str) -> None:
         )
     ask.append("Reply with JSON in this shape:\n" + json.dumps(shape, indent=1))
     try:
+        if hasattr(agent, "set_session"):
+            agent.set_session(f"job_{job.id}")
         job.step("Search public pages", "running")
         raw = ask_json(agent, RESEARCHER, "\n\n".join(ask), search=True, effort="medium", timeout=420, cancel=job.cancel)
         found = []
