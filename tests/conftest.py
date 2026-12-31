@@ -20,6 +20,10 @@ def private_home(tmp_path, monkeypatch):
         "OPENCODE_GO_MODEL",
         "OPENCODE_GO_BASE_URL",
         "OPENCODE_GO_MODELS_URL",
+        "SWEI_LOCAL_URL",
+        "SWEI_LOCAL_MODELS_URL",
+        "SWEI_LOCAL_MODEL",
+        "SWEI_LOCAL_API_KEY",
     ):
         monkeypatch.delenv(k, raising=False)
 

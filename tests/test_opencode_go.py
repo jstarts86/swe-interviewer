@@ -19,7 +19,11 @@ class _MockGoServer:
         self.requests: list[dict[str, Any]] = []
         self.models: list[str] = ["kimi-k3", "glm-5.3"]
         self.reply_content: Any = "Ready."
+        self.reply_message: dict[str, Any] | None = None
         self.status_code: int = 200
+        self.status_sequence: list[int] = []
+        self.retry_after: str | None = None
+        self.require_session: bool = True
         self.delay: float = 0.0
         outer = self
 
@@ -27,20 +31,24 @@ class _MockGoServer:
             def log_message(self, *a: Any) -> None:
                 pass
 
-            def _send(self, code: int, data: Any) -> None:
+            def _send(self, code: int, data: Any, extra_headers: dict[str, str] | None = None) -> None:
                 body = json.dumps(data).encode("utf-8")
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
+                for k, v in (extra_headers or {}).items():
+                    self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(body)
 
             def do_GET(self) -> None:
                 outer.requests.append({"method": "GET", "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}})
-                if outer.status_code != 200:
-                    self._send(outer.status_code, {"error": {"message": "denied"}})
+                code = outer.status_sequence.pop(0) if outer.status_sequence else outer.status_code
+                if code != 200:
+                    extra = {"Retry-After": outer.retry_after} if outer.retry_after else None
+                    self._send(code, {"error": {"message": "denied"}}, extra)
                     return
-                if self.path == "/v1/models":
+                if self.path in ("/v1/models", "/openai/v1/models"):
                     self._send(200, {"object": "list", "data": [{"id": m} for m in outer.models]})
                     return
                 self._send(404, {"error": {"message": "not found"}})
@@ -51,13 +59,16 @@ class _MockGoServer:
                 outer.requests.append({"method": "POST", "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
                 if outer.delay:
                     time.sleep(outer.delay)
-                if outer.status_code != 200:
-                    self._send(outer.status_code, {"error": {"message": "bad key or quota"}})
+                code = outer.status_sequence.pop(0) if outer.status_sequence else outer.status_code
+                if code != 200:
+                    extra = {"Retry-After": outer.retry_after} if outer.retry_after else None
+                    self._send(code, {"error": {"message": "bad key or quota"}}, extra)
                     return
-                if not self.headers.get("x-opencode-session"):
+                if outer.require_session and not self.headers.get("x-opencode-session"):
                     self._send(403, {"error": {"message": "missing x-opencode-session"}})
                     return
-                self._send(200, {"choices": [{"message": {"role": "assistant", "content": outer.reply_content}}]})
+                msg = outer.reply_message or {"role": "assistant", "content": outer.reply_content}
+                self._send(200, {"choices": [{"message": msg}]})
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.httpd.server_address[1]
@@ -188,6 +199,118 @@ def test_server_endpoints_save_config_fetch_models_and_hide_key(mock_go):
         assert code == 200
         assert home2["opencode_go"]["configured"] is False
         assert home2["opencode_go"]["has_saved_key"] is False
+    finally:
+        s.shutdown()
+        s.server_close()
+
+
+def test_fast_retry_on_transient_errors_and_no_retry_on_401(mock_go, monkeypatch):
+    monkeypatch.setenv("OPENCODE_API_KEY", "oc_secret")
+    mock_go.status_sequence = [502, 503, 200]
+    a = agents.OpenCodeGo(model="kimi-k3")
+    t = time.monotonic()
+    reply = a.ask("Sys", "Prompt")
+    elapsed = time.monotonic() - t
+    assert reply.text == "Ready."
+    assert len(mock_go.requests) == 3
+    assert elapsed < 2.0
+
+    # Non-retryable 401 fails immediately on first try
+    mock_go.requests.clear()
+    mock_go.status_code = 401
+    with pytest.raises(agents.AgentError, match="HTTP 401"):
+        a.ask("Sys", "Prompt")
+    assert len(mock_go.requests) == 1
+
+
+def test_retry_after_respected_and_fails_fast_when_over_budget(mock_go, monkeypatch):
+    monkeypatch.setenv("OPENCODE_API_KEY", "oc_secret")
+    mock_go.status_sequence = [429, 200]
+    mock_go.retry_after = "0.05"
+    a = agents.OpenCodeGo(model="kimi-k3")
+    assert a.ask("Sys", "Prompt", timeout=5).text == "Ready."
+    assert len(mock_go.requests) == 2
+
+    # If Retry-After exceeds remaining timeout, fail immediately instead of sleeping
+    mock_go.requests.clear()
+    mock_go.status_sequence = [429, 200]
+    mock_go.retry_after = "300"
+    t = time.monotonic()
+    with pytest.raises(agents.AgentError, match="HTTP 429"):
+        a.ask("Sys", "Prompt", timeout=2)
+    assert time.monotonic() - t < 1.0
+    assert len(mock_go.requests) == 1
+
+
+def test_tool_calls_in_response_are_rejected(mock_go, monkeypatch):
+    monkeypatch.setenv("OPENCODE_API_KEY", "oc_secret")
+    mock_go.reply_message = {
+        "role": "assistant",
+        "content": "Trying tool",
+        "tool_calls": [{"id": "1", "type": "function", "function": {"name": "shell", "arguments": "{}"}}],
+    }
+    a = agents.OpenCodeGo(model="kimi-k3")
+    with pytest.raises(agents.AgentError, match="tool"):
+        a.ask("Sys", "Prompt")
+
+
+def test_direct_host_detection_and_url_normalization():
+    for direct in (
+        "http://127.0.0.1:11434/v1",
+        "http://localhost:1234/v1",
+        "http://100.101.102.103:8000/v1",
+        "https://gpu-box.tailnet.ts.net/v1",
+        "http://192.168.1.25:8080/v1",
+        "http://mac-studio.local:11434/v1",
+    ):
+        assert agents._is_direct_host(direct), direct
+    assert not agents._is_direct_host("https://opencode.ai/inference/go/openai/v1")
+    assert agents._normalize_base_url("http://127.0.0.1:11434/v1/chat/completions/") == "http://127.0.0.1:11434/v1"
+    with pytest.raises(agents.AgentError, match="http:// or https://"):
+        agents._normalize_base_url("ftp://127.0.0.1:11434/v1")
+
+
+def test_local_tailscale_endpoint_works_without_key_and_via_server(mock_go):
+    mock_go.require_session = False
+    mock_go.models = ["qwen2.5-coder:14b"]
+    app = server.App(None)
+    s = server.serve(app)
+    port = s.server_address[1]
+
+    def call(path: str, body: dict[str, Any] | None = None):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+        head = {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json", "X-Swei-Key": app.key}
+        c.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), head)
+        r = c.getresponse()
+        data = json.loads(r.read())
+        c.close()
+        return r.status, data
+
+    try:
+        code, models = call("/api/local/models", {"base_url": mock_go.base_url})
+        assert code == 200 and models == {"models": ["qwen2.5-coder:14b"]}
+
+        code, home = call("/api/local", {"base_url": mock_go.base_url, "model": "qwen2.5-coder:14b", "api_key": "local_tok", "use": True})
+        assert code == 200
+        assert home["agent"]["key"] == "local"
+        assert home["local"]["configured"] is True
+        assert home["local"]["model"] == "qwen2.5-coder:14b"
+        assert home["local"]["has_api_key"] is True
+        assert "local_tok" not in json.dumps(home)
+
+        # Direct ask through LocalEndpoint (also verifies Authorization header when key is set)
+        assert isinstance(app.agent, agents.LocalEndpoint)
+        assert app.agent.ask("Sys", "Hi").text == "Ready."
+        assert mock_go.requests[-1]["headers"]["authorization"] == "Bearer local_tok"
+
+        # Clear key and verify no Authorization header is sent
+        code, home2 = call("/api/local", {"clear_key": True, "use": True})
+        assert code == 200 and home2["local"]["has_api_key"] is False
+        assert app.agent.ask("Sys", "Hi again").text == "Ready."
+        assert "authorization" not in mock_go.requests[-1]["headers"]
+
+        code, home3 = call("/api/local", {"clear": True})
+        assert code == 200 and home3["local"]["configured"] is False
     finally:
         s.shutdown()
         s.server_close()

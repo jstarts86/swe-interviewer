@@ -24,6 +24,15 @@ Set `OPENCODE_API_KEY` (from `opencode.ai/auth`) and start with `--agent opencod
 OPENCODE_API_KEY=your-key python3 run.py start --agent opencode-go
 ```
 
+### Using local or Tailscale models
+
+Any OpenAI-compatible server on this computer, your LAN, or Tailscale (Ollama, LM Studio, llama.cpp, vLLM, etc.) works via `--agent local` or the **Local / Tailscale** button in the top bar. Connections to `localhost`, LAN IPs, `.ts.net` and Tailscale `100.64.0.0/10` addresses automatically bypass system HTTP proxies, and transient HTTP/network failures retry quickly with backoff.
+
+```
+SWEI_LOCAL_URL=http://127.0.0.1:11434/v1 python3 run.py start --agent local
+SWEI_LOCAL_URL=http://gpu-box.tailnet.ts.net:8000/v1 python3 run.py start --agent local --model qwen2.5-coder
+```
+
 On Windows, type `py` wherever this page says `python3`.
 
 Then ask your agent for a mock interview, or start it yourself with `python3 run.py`. `git pull` updates it.
